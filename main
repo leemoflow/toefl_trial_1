@@ -1,0 +1,659 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, doc, addDoc, onSnapshot, collection, query, serverTimestamp } from 'firebase/firestore';
+
+// Define the TOEFL mock test content and structure
+const TEST_DATA = {
+  reading: {
+    title: 'Reading Section',
+    timeLimit: 35 * 60, // 35 minutes
+    passages: [
+      {
+        id: 'passage1',
+        title: 'The Great Barrier Reef',
+        text: `The Great Barrier Reef is the world's largest coral reef system, composed of over 2,900 individual reefs and 900 islands stretching for over 2,300 kilometers. Located in the Coral Sea, off the coast of Queensland, Australia, it is one of the most remarkable natural wonders on Earth. The reef is home to an incredible diversity of life, including countless species of coral, fish, sea turtles, dolphins, and sharks. Despite its immense size and resilience, the Great Barrier Reef is facing numerous threats, primarily from climate change. Ocean warming causes coral bleaching, a process where corals expel the symbiotic algae living in their tissues, leading them to turn white and become vulnerable to disease. Another significant threat is water pollution from agricultural runoff and coastal development, which can harm the delicate reef ecosystem. Efforts to protect the reef include conservation programs, marine park regulations, and international agreements aimed at reducing carbon emissions.`,
+        questions: [
+          {
+            id: 'q1',
+            text: 'What is the primary threat to the Great Barrier Reef mentioned in the passage?',
+            options: ['Coastal erosion', 'Ocean warming', 'Overfishing', 'Invasive species'],
+            correctAnswer: 'Ocean warming'
+          },
+          {
+            id: 'q2',
+            text: 'What is coral bleaching?',
+            options: ['A type of algae that lives on corals', 'A disease that hardens corals', 'Corals turning white after expelling symbiotic algae', 'A process that makes corals more resilient'],
+            correctAnswer: 'Corals turning white after expelling symbiotic algae'
+          }
+        ]
+      },
+      {
+        id: 'passage2',
+        title: 'The History of the Printing Press',
+        text: `The invention of the printing press by Johannes Gutenberg in the mid-15th century is widely regarded as one of the most significant events in human history. Prior to the printing press, books were copied by hand, a labor-intensive and time-consuming process that made them extremely rare and expensive. Gutenberg's innovation, which utilized movable type, allowed for the rapid and mass production of books. This invention revolutionized communication and knowledge dissemination, leading to profound changes in European society. The printing press played a key role in the spread of the Protestant Reformation, the Scientific Revolution, and the Renaissance. By making knowledge more accessible to a broader population, it facilitated the growth of literacy and the exchange of ideas. Although the initial presses were slow by modern standards, they represented a monumental leap forward, laying the groundwork for the modern information age.`,
+        questions: [
+          {
+            id: 'q3',
+            text: 'What was the process for creating books before the printing press?',
+            options: ['They were mass-produced in factories', 'They were copied by hand', 'They were printed using stamps', 'They were carved into stone tablets'],
+            correctAnswer: 'They were copied by hand'
+          },
+          {
+            id: 'q4',
+            text: 'Which historical movements were influenced by the printing press?',
+            options: ['The Industrial Revolution and World War I', 'The Roman Empire and the Middle Ages', 'The Scientific Revolution and the Renaissance', 'The Crusades and the Age of Discovery'],
+            correctAnswer: 'The Scientific Revolution and the Renaissance'
+          }
+        ]
+      }
+    ]
+  },
+  listening: {
+    title: 'Listening Section',
+    timeLimit: 36 * 60, // 36 minutes
+    audioItems: [
+      {
+        id: 'audio1',
+        title: 'Lecture on Mars Exploration',
+        transcript: `Professor: Good morning, class. Today we're going to talk about the history of Mars exploration. Our first successful mission to Mars was Mariner 4 in 1965, which provided the first close-up images of the planet. Then, in the 1970s, the Viking program sent two orbiters and two landers, which were the first to land successfully on the surface of Mars. The landers conducted experiments to search for signs of life, but the results were inconclusive. More recently, missions like the Mars Exploration Rovers, Spirit and Opportunity, have provided extensive evidence of past water on Mars, fundamentally changing our understanding of the planet's history.`,
+        questions: [
+          {
+            id: 'lq1',
+            text: 'What was the primary achievement of the Mariner 4 mission?',
+            options: ['It found evidence of water on Mars', 'It was the first to successfully land on Mars', 'It provided the first close-up images of Mars', 'It proved there was no life on Mars'],
+            correctAnswer: 'It provided the first close-up images of Mars'
+          },
+          {
+            id: 'lq2',
+            text: 'What did the Mars Exploration Rovers, Spirit and Opportunity, discover?',
+            options: ['Evidence of past volcanic activity', 'Evidence of past water on Mars', 'The presence of complex life forms', 'That Mars has a strong magnetic field'],
+            correctAnswer: 'Evidence of past water on Mars'
+          }
+        ]
+      },
+      {
+        id: 'audio2',
+        title: 'Student-Professor Conversation',
+        transcript: `Student: Excuse me, Professor Davis? I have a question about the assignment on photosynthesis. I'm a bit confused about the role of chlorophyll. Professor: That's a great question. Chlorophyll is a pigment found in plants that absorbs light energy, primarily in the red and blue parts of the light spectrum. This absorbed energy is then used to convert carbon dioxide and water into glucose, which is the plant's food. So, you can think of chlorophyll as the key component that captures the solar energy needed for the process to occur.`,
+        questions: [
+          {
+            id: 'lq3',
+            text: 'What is the main function of chlorophyll?',
+            options: ['To absorb water from the soil', 'To release carbon dioxide into the air', 'To store energy as starch', 'To absorb light energy for photosynthesis'],
+            correctAnswer: 'To absorb light energy for photosynthesis'
+          },
+          {
+            id: 'lq4',
+            text: 'What does the professor say glucose is used for?',
+            options: ['As a building block for cell walls', 'As a plant\'s food', 'To release oxygen', 'To help the plant absorb light'],
+            correctAnswer: 'As a plant\'s food'
+          }
+        ]
+      }
+    ]
+  },
+  speaking: {
+    title: 'Speaking Section',
+    timeLimit: 16 * 60, // 16 minutes
+    tasks: [
+      {
+        id: 'st1',
+        prompt: 'Task 1: Independent Speaking\n\nSome people prefer to study alone, while others prefer to study in groups. Which method do you prefer? Use specific details and examples to support your opinion. (Preparation Time: 15s | Response Time: 45s)',
+        responseType: 'textarea'
+      },
+      {
+        id: 'st2',
+        prompt: 'Task 2: Integrated Speaking\n\nImagine you have read a university announcement and listened to a conversation. (For this mock test, please read the provided text.)\n\nAnnouncement: The university is considering adding a new student-run coffee shop to the library. Proponents say it will provide a convenient place for students to study and get coffee, and will also create new jobs for students.\n\nConversation (read this): A student expresses her support for the new coffee shop. She says it is much needed because the nearest coffee shop is off-campus and takes 10 minutes to walk to, which is too long for a short study break. She also says that the new jobs would be great for her and her friends who are looking for on-campus employment.\n\nQuestion: Summarize the student\'s opinion about the university\'s plan. (Preparation Time: 30s | Response Time: 60s)',
+        responseType: 'textarea'
+      }
+    ]
+  },
+  writing: {
+    title: 'Writing Section',
+    timeLimit: 29 * 60, // 29 minutes
+    tasks: [
+      {
+        id: 'wt1',
+        prompt: 'Task 1: Integrated Writing\n\nRead the passage and then the lecture transcript. Then, write a response that summarizes the lecture and explains how it challenges the points made in the reading passage.\n\nReading Passage: Urban agriculture is often criticized for being inefficient and unable to provide a significant amount of food for large populations. Critics argue that farming within cities requires a lot of space and resources, which are better used for housing or commercial development. Furthermore, they claim that the food produced is often more expensive than that from large-scale commercial farms.\n\nLecture Transcript: The speaker challenges the idea that urban farming is inefficient. She states that while it might not produce a huge quantity of food, its value lies in providing fresh, local produce and educational opportunities. She points out that urban farms often use vertical farming techniques and hydroponics, which require very little space. This makes them highly efficient in terms of land use. She also mentions that the food from urban farms is often sold directly to local residents, reducing transportation costs and environmental impact, which can make it more affordable in the long run. (Writing Time: 20 minutes)',
+        responseType: 'textarea'
+      },
+      {
+        id: 'wt2',
+        prompt: 'Task 2: Writing for an Academic Discussion\n\nYour professor is teaching a class on public policy. Write a post responding to the professor\'s question.\n\nProfessor: Hello class. For this week\'s discussion, I\'d like you to consider the following question: Should governments focus on economic growth or on environmental protection as their top priority? Please express your opinion and support it with reasons and examples. Be sure to engage with the points made by at least one of your classmates.\n\nClassmate 1 (Alex): I think the economy should be the top priority. Economic growth provides jobs, increases the standard of living, and helps fund things like education and healthcare. Without a strong economy, we won\'t have the resources to address environmental issues anyway.\n\nClassmate 2 (Maria): I disagree. Environmental protection must be the priority. Our planet\'s health is fundamental to everything else. If we destroy our natural resources and habitat, no amount of economic growth will be able to fix the consequences. We need a healthy planet to have a healthy economy in the long run.\n\nYour Response: (Writing Time: 10 minutes)',
+        responseType: 'textarea'
+      }
+    ]
+  }
+};
+
+// Admin user ID for demonstration purposes. This would be dynamically managed in a real application.
+const ADMIN_ID = 'eYx9a9wS2fW1gL8rKjT5pM3q';
+
+// Global variables for Firebase configuration. DO NOT EDIT.
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+// Helper function to convert seconds to MM:SS format
+const formatTime = (seconds) => {
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = seconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+};
+
+// Helper to calculate a mock score for Reading and Listening
+const calculateMockScore = (readingAnswers, listeningAnswers) => {
+  let correctCount = 0;
+  let totalQuestions = 0;
+
+  // Calculate Reading score
+  TEST_DATA.reading.passages.forEach(passage => {
+    passage.questions.forEach(question => {
+      totalQuestions++;
+      if (readingAnswers[question.id] === question.correctAnswer) {
+        correctCount++;
+      }
+    });
+  });
+
+  // Calculate Listening score
+  TEST_DATA.listening.audioItems.forEach(item => {
+    item.questions.forEach(question => {
+      totalQuestions++;
+      if (listeningAnswers[question.id] === question.correctAnswer) {
+        correctCount++;
+      }
+    });
+  });
+
+  if (totalQuestions === 0) return 0;
+  return Math.round((correctCount / totalQuestions) * 100);
+};
+
+// React component for the main application
+const App = () => {
+  const [user, setUser] = useState(null);
+  const [firebaseInitialized, setFirebaseInitialized] = useState(false);
+  const [db, setDb] = useState(null);
+  const [userId, setUserId] = useState(null);
+
+  useEffect(() => {
+    const initializeFirebase = async () => {
+      try {
+        if (!firebaseConfig.apiKey) {
+          console.error("Firebase config not available. App will run in mock mode.");
+          setFirebaseInitialized(true);
+          return;
+        }
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const firestore = getFirestore(app);
+        setDb(firestore);
+
+        const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+          if (currentUser) {
+            setUser(currentUser);
+            setUserId(currentUser.uid);
+          } else {
+            // Sign in anonymously if no user is authenticated
+            try {
+              if (initialAuthToken) {
+                await signInWithCustomToken(auth, initialAuthToken);
+              } else {
+                await signInAnonymously(auth);
+              }
+            } catch (error) {
+              console.error("Firebase auth error:", error);
+            }
+          }
+          setFirebaseInitialized(true);
+        });
+
+        return () => unsubscribe();
+      } catch (error) {
+        console.error("Failed to initialize Firebase:", error);
+        setFirebaseInitialized(true);
+      }
+    };
+
+    initializeFirebase();
+  }, []);
+
+  if (!firebaseInitialized) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
+        <div className="flex flex-col items-center">
+          <div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-indigo-500"></div>
+          <p className="mt-4 text-lg">Loading application...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const isAdmin = user && user.uid === ADMIN_ID;
+
+  return (
+    <div className="min-h-screen font-sans antialiased text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-gray-950 flex flex-col items-center p-4 sm:p-8">
+      {isAdmin ? (
+        <AdminDashboard db={db} userId={userId} />
+      ) : (
+        <StudentTest db={db} userId={userId} />
+      )}
+    </div>
+  );
+};
+
+// Admin Dashboard Component
+const AdminDashboard = ({ db, userId }) => {
+  const [submissions, setSubmissions] = useState([]);
+  const [showModal, setShowModal] = useState(false);
+  const [selectedSubmission, setSelectedSubmission] = useState(null);
+
+  useEffect(() => {
+    if (!db) return;
+
+    const collectionPath = `artifacts/${appId}/public/data/toefl_results`;
+    const q = query(collection(db, collectionPath));
+
+    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+      const results = [];
+      querySnapshot.forEach((doc) => {
+        results.push({ id: doc.id, ...doc.data() });
+      });
+      setSubmissions(results);
+    }, (error) => {
+      console.error("Error fetching submissions:", error);
+    });
+
+    return () => unsubscribe();
+  }, [db]);
+
+  const openDetailsModal = (submission) => {
+    setSelectedSubmission(submission);
+    setShowModal(true);
+  };
+
+  const closeDetailsModal = () => {
+    setShowModal(false);
+    setSelectedSubmission(null);
+  };
+
+  return (
+    <div className="w-full max-w-7xl mx-auto py-8">
+      <div className="bg-white dark:bg-gray-900 shadow-xl rounded-2xl p-6 sm:p-10 border border-gray-200 dark:border-gray-800">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6">
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-indigo-600 dark:text-indigo-400 mb-2 sm:mb-0">
+            Admin Dashboard
+          </h1>
+          <div className="text-sm text-gray-500 dark:text-gray-400">
+            <span className="font-semibold">Admin ID:</span> {userId}
+          </div>
+        </div>
+        <p className="text-lg text-gray-600 dark:text-gray-300 mb-8">
+          This dashboard shows all completed mock exams in real time. Share the link with students to allow them to take the exam.
+        </p>
+        
+        {submissions.length === 0 ? (
+          <div className="text-center py-12 text-gray-400 dark:text-gray-600">
+            <p className="text-xl">No exam results submitted yet.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left table-auto border-collapse">
+              <thead>
+                <tr className="bg-gray-100 dark:bg-gray-800">
+                  <th className="px-4 py-3 sm:px-6 text-sm sm:text-base font-semibold text-gray-700 dark:text-gray-300 rounded-tl-xl border-b border-gray-300 dark:border-gray-700">Student Name</th>
+                  <th className="px-4 py-3 sm:px-6 text-sm sm:text-base font-semibold text-gray-700 dark:text-gray-300 border-b border-gray-300 dark:border-gray-700">Score (%)</th>
+                  <th className="px-4 py-3 sm:px-6 text-sm sm:text-base font-semibold text-gray-700 dark:text-gray-300 border-b border-gray-300 dark:border-gray-700">Date</th>
+                  <th className="px-4 py-3 sm:px-6 text-sm sm:text-base font-semibold text-gray-700 dark:text-gray-300 rounded-tr-xl border-b border-gray-300 dark:border-gray-700">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {submissions.map((sub, index) => (
+                  <tr key={sub.id} className={`${index % 2 === 0 ? 'bg-white dark:bg-gray-900' : 'bg-gray-50 dark:bg-gray-950'} hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors`}>
+                    <td className="px-4 py-4 sm:px-6 text-sm sm:text-base text-gray-800 dark:text-gray-200 border-b border-gray-200 dark:border-gray-800">{sub.studentName}</td>
+                    <td className="px-4 py-4 sm:px-6 text-sm sm:text-base text-gray-800 dark:text-gray-200 border-b border-gray-200 dark:border-gray-800">{sub.score}</td>
+                    <td className="px-4 py-4 sm:px-6 text-sm sm:text-base text-gray-800 dark:text-gray-200 border-b border-gray-200 dark:border-gray-800">
+                      {sub.submissionTime ? new Date(sub.submissionTime.seconds * 1000).toLocaleString() : 'N/A'}
+                    </td>
+                    <td className="px-4 py-4 sm:px-6 text-sm sm:text-base text-gray-800 dark:text-gray-200 border-b border-gray-200 dark:border-gray-800">
+                      <button
+                        onClick={() => openDetailsModal(sub)}
+                        className="px-4 py-2 bg-indigo-500 text-white rounded-xl hover:bg-indigo-600 transition-colors shadow-md"
+                      >
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {showModal && (
+        <div className="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <div className="relative bg-white dark:bg-gray-800 rounded-2xl p-6 sm:p-8 w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
+            <button
+              onClick={closeDetailsModal}
+              className="absolute top-4 right-4 text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 transition-colors text-2xl"
+            >
+              &times;
+            </button>
+            {selectedSubmission && (
+              <>
+                <h2 className="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mb-4">Exam Details</h2>
+                <div className="space-y-4 text-gray-800 dark:text-gray-200">
+                  <p><strong>Student Name:</strong> {selectedSubmission.studentName}</p>
+                  <p><strong>Total Score:</strong> {selectedSubmission.score}%</p>
+                  <p><strong>Submitted On:</strong> {selectedSubmission.submissionTime ? new Date(selectedSubmission.submissionTime.seconds * 1000).toLocaleString() : 'N/A'}</p>
+                  <div className="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4">
+                    <h3 className="text-xl font-semibold mb-2">Student Responses:</h3>
+                    <pre className="bg-gray-100 dark:bg-gray-700 p-4 rounded-xl text-sm overflow-x-auto whitespace-pre-wrap">
+                      {JSON.stringify(selectedSubmission.answers, null, 2)}
+                    </pre>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Student Test Component
+const StudentTest = ({ db, userId }) => {
+  const [currentStep, setCurrentStep] = useState(0); // 0: start, 1: reading, 2: listening, 3: speaking, 4: writing, 5: submitted
+  const [studentName, setStudentName] = useState('');
+  const [answers, setAnswers] = useState({ reading: {}, listening: {}, speaking: {}, writing: {} });
+  const [timer, setTimer] = useState(0);
+  const timerRef = useRef(null);
+  const [wordCount, setWordCount] = useState(0);
+  const [showModal, setShowModal] = useState(false);
+  const [modalMessage, setModalMessage] = useState('');
+
+  const steps = ['reading', 'listening', 'speaking', 'writing'];
+  const currentSection = steps[currentStep - 1];
+
+  const showCustomAlert = (message) => {
+    setModalMessage(message);
+    setShowModal(true);
+  };
+
+  const closeCustomAlert = () => {
+    setShowModal(false);
+    setModalMessage('');
+  };
+
+  const startExam = () => {
+    if (studentName.trim() === '') {
+      showCustomAlert('Please enter your name to start the exam.');
+      return;
+    }
+    setCurrentStep(1);
+    setTimer(TEST_DATA.reading.timeLimit);
+  };
+
+  const nextSection = () => {
+    if (currentStep < steps.length) {
+      setCurrentStep(currentStep + 1);
+      const nextSectionName = steps[currentStep];
+      setTimer(TEST_DATA[nextSectionName].timeLimit);
+    } else {
+      submitExam();
+    }
+  };
+
+  const handleAnswerChange = (section, id, value) => {
+    setAnswers(prevAnswers => ({
+      ...prevAnswers,
+      [section]: {
+        ...prevAnswers[section],
+        [id]: value
+      }
+    }));
+  };
+
+  const submitExam = async () => {
+    if (!db) {
+      showCustomAlert("Database not available. Exam submitted locally.");
+      setCurrentStep(5);
+      return;
+    }
+
+    try {
+      const mockScore = calculateMockScore(answers.reading, answers.listening);
+      const collectionRef = collection(db, `artifacts/${appId}/public/data/toefl_results`);
+      await addDoc(collectionRef, {
+        userId,
+        studentName,
+        submissionTime: serverTimestamp(),
+        answers: answers,
+        score: mockScore,
+      });
+      console.log("Exam submitted successfully to Firestore!");
+      setCurrentStep(5);
+    } catch (error) {
+      console.error("Error submitting exam:", error);
+      showCustomAlert("Failed to submit exam. Please try again.");
+    }
+  };
+
+  useEffect(() => {
+    if (currentStep > 0 && currentStep <= steps.length) {
+      timerRef.current = setInterval(() => {
+        setTimer(prevTime => {
+          if (prevTime <= 1) {
+            clearInterval(timerRef.current);
+            nextSection();
+            return 0;
+          }
+          return prevTime - 1;
+        });
+      }, 1000);
+    } else {
+      clearInterval(timerRef.current);
+    }
+
+    return () => clearInterval(timerRef.current);
+  }, [currentStep]);
+
+  const renderContent = () => {
+    switch (currentSection) {
+      case 'reading':
+        return TEST_DATA.reading.passages.map(passage => (
+          <div key={passage.id} className="mb-8 p-6 bg-gray-50 dark:bg-gray-800 rounded-xl shadow-inner">
+            <h3 className="text-xl font-bold mb-2 text-indigo-500">{passage.title}</h3>
+            <p className="mb-4 text-gray-700 dark:text-gray-300 whitespace-pre-line leading-relaxed">{passage.text}</p>
+            {passage.questions.map(question => (
+              <div key={question.id} className="mb-4 p-4 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
+                <p className="font-semibold mb-2 text-gray-800 dark:text-gray-200">{question.text}</p>
+                <div className="flex flex-col space-y-2">
+                  {question.options.map((option, index) => (
+                    <label key={index} className="flex items-center space-x-2 cursor-pointer text-gray-700 dark:text-gray-300">
+                      <input
+                        type="radio"
+                        name={question.id}
+                        value={option}
+                        checked={answers.reading[question.id] === option}
+                        onChange={(e) => handleAnswerChange('reading', question.id, e.target.value)}
+                        className="form-radio text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>{option}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ));
+      case 'listening':
+        return TEST_DATA.listening.audioItems.map(item => (
+          <div key={item.id} className="mb-8 p-6 bg-gray-50 dark:bg-gray-800 rounded-xl shadow-inner">
+            <h3 className="text-xl font-bold mb-2 text-indigo-500">{item.title}</h3>
+            <p className="mb-4 text-gray-700 dark:text-gray-300">
+              [Note: Audio is not available in this demo. Please read the transcript below to answer the questions.]
+            </p>
+            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 p-4 rounded-lg mb-4">
+              <p className="text-gray-800 dark:text-gray-200 whitespace-pre-line leading-relaxed">{item.transcript}</p>
+            </div>
+            {item.questions.map(question => (
+              <div key={question.id} className="mb-4 p-4 rounded-lg bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700">
+                <p className="font-semibold mb-2 text-gray-800 dark:text-gray-200">{question.text}</p>
+                <div className="flex flex-col space-y-2">
+                  {question.options.map((option, index) => (
+                    <label key={index} className="flex items-center space-x-2 cursor-pointer text-gray-700 dark:text-gray-300">
+                      <input
+                        type="radio"
+                        name={question.id}
+                        value={option}
+                        checked={answers.listening[question.id] === option}
+                        onChange={(e) => handleAnswerChange('listening', question.id, e.target.value)}
+                        className="form-radio text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>{option}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ));
+      case 'speaking':
+        return TEST_DATA.speaking.tasks.map(task => (
+          <div key={task.id} className="mb-8 p-6 bg-gray-50 dark:bg-gray-800 rounded-xl shadow-inner">
+            <h3 className="text-xl font-bold mb-4 text-indigo-500">Speaking Task {task.id.slice(-1)}</h3>
+            <p className="mb-4 text-gray-700 dark:text-gray-300 whitespace-pre-line leading-relaxed">{task.prompt}</p>
+            <div className="relative">
+              <textarea
+                value={answers.speaking[task.id] || ''}
+                onChange={(e) => {
+                  handleAnswerChange('speaking', task.id, e.target.value);
+                  setWordCount(e.target.value.split(/\s+/).filter(word => word.length > 0).length);
+                }}
+                className="w-full h-48 p-4 border border-gray-300 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-900 dark:text-gray-200 resize-none"
+                placeholder="Type your response here..."
+              ></textarea>
+              <div className="absolute bottom-2 right-4 text-sm text-gray-500 dark:text-gray-400">
+                Word Count: {wordCount}
+              </div>
+            </div>
+          </div>
+        ));
+      case 'writing':
+        return TEST_DATA.writing.tasks.map(task => (
+          <div key={task.id} className="mb-8 p-6 bg-gray-50 dark:bg-gray-800 rounded-xl shadow-inner">
+            <h3 className="text-xl font-bold mb-4 text-indigo-500">Writing Task {task.id.slice(-1)}</h3>
+            <p className="mb-4 text-gray-700 dark:text-gray-300 whitespace-pre-line leading-relaxed">{task.prompt}</p>
+            <textarea
+              value={answers.writing[task.id] || ''}
+              onChange={(e) => handleAnswerChange('writing', task.id, e.target.value)}
+              className="w-full h-64 p-4 border border-gray-300 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-900 dark:text-gray-200 resize-none"
+              placeholder="Type your response here..."
+            ></textarea>
+          </div>
+        ));
+      default:
+        return null;
+    }
+  };
+
+  const score = currentStep === 5 ? calculateMockScore(answers.reading, answers.listening) : 0;
+
+  return (
+    <div className="w-full max-w-4xl mx-auto py-8">
+      <div className="bg-white dark:bg-gray-900 shadow-xl rounded-2xl p-6 sm:p-10 border border-gray-200 dark:border-gray-800">
+        <h1 className="text-3xl sm:text-4xl font-extrabold text-center text-indigo-600 dark:text-indigo-400 mb-6">
+          TOEFL Mock Exam
+        </h1>
+        {currentStep === 0 && (
+          <div className="text-center">
+            <p className="text-lg text-gray-600 dark:text-gray-300 mb-6">
+              Welcome to the TOEFL iBT mock exam. This test is a simulation of the real exam format and sections. Your results will be sent to the administrator.
+            </p>
+            <div className="flex flex-col items-center space-y-4">
+              <input
+                type="text"
+                placeholder="Enter your name"
+                value={studentName}
+                onChange={(e) => setStudentName(e.target.value)}
+                className="w-full max-w-md px-4 py-3 border border-gray-300 dark:border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-800 dark:text-gray-200 text-lg"
+              />
+              <button
+                onClick={startExam}
+                className="w-full max-w-md px-6 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-lg"
+              >
+                Start Exam
+              </button>
+            </div>
+          </div>
+        )}
+
+        {currentStep > 0 && currentStep <= steps.length && (
+          <>
+            <div className="flex justify-between items-center mb-6 border-b border-gray-200 dark:border-gray-800 pb-4">
+              <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-200">
+                {TEST_DATA[currentSection].title}
+              </h2>
+              <div className="bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-300 font-semibold px-4 py-2 rounded-full shadow-inner">
+                Time Remaining: {formatTime(timer)}
+              </div>
+            </div>
+            <div className="relative">
+              {renderContent()}
+            </div>
+            <div className="mt-8 flex justify-end">
+              <button
+                onClick={nextSection}
+                className="px-6 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-lg"
+              >
+                {currentStep < steps.length ? 'Next Section' : 'Submit Exam'}
+              </button>
+            </div>
+          </>
+        )}
+
+        {currentStep === 5 && (
+          <div className="text-center py-12">
+            <h2 className="text-3xl font-extrabold text-indigo-600 dark:text-indigo-400 mb-4">Exam Completed!</h2>
+            <p className="text-xl text-gray-700 dark:text-gray-300 mb-6">
+              Thank you for completing the mock exam. Your responses have been submitted.
+            </p>
+            <div className="bg-gray-100 dark:bg-gray-800 p-6 rounded-2xl inline-block shadow-inner">
+              <p className="text-2xl font-semibold text-gray-800 dark:text-gray-200">
+                Your Reading and Listening Score:
+              </p>
+              <p className="text-5xl font-bold text-indigo-600 dark:text-indigo-400 mt-2">
+                {score}%
+              </p>
+            </div>
+          </div>
+        )}
+
+        {showModal && (
+          <div className="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center p-4 z-50 overflow-y-auto">
+            <div className="relative bg-white dark:bg-gray-800 rounded-2xl p-6 sm:p-8 w-full max-w-md shadow-2xl">
+              <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-200 mb-4">Notice</h2>
+              <p className="text-lg text-gray-700 dark:text-gray-300 mb-6">{modalMessage}</p>
+              <div className="flex justify-end">
+                <button
+                  onClick={closeCustomAlert}
+                  className="px-6 py-2 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors shadow-lg"
+                >
+                  OK
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default App;
